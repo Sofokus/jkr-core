@@ -403,7 +403,7 @@ All notable changes to this project will be documented in this file.
 
 - The legacy migration test workflow (`test.yml`); the CI test gate runs the migrations and tests in every pull request
 
-## [Unreleased]
+## [0.8.2] - 2026-12-22
 
 ### Changed
 
