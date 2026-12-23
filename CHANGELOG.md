@@ -403,7 +403,17 @@ All notable changes to this project will be documented in this file.
 
 - The legacy migration test workflow (`test.yml`); the CI test gate runs the migrations and tests in every pull request
 
-## [0.8.2] - 2026-12-03
+## [0.8.2] - 2026-12-22
+
+### Changed
+
+- The year import scripts (`2022.sh`–`2025.sh`, `2024_start.sh`) mask the database password as `password=***` in the `Suoritetaan:` line of their log files in `scripts/logs`. The command itself still gets the password
+
+### Removed
+
+- The `POST /ogr2ogr/import` endpoint. It put the database password in the task command, which `GET /tasks` and `GET /tasks/{id}` returned to any signed-in user. Nothing used the endpoint: the DVV import runs `import_and_create_kohteet.sh`, which passes the password in `PGPASSWORD`
+
+## [0.8.3] - 2026-12-23
 
 ### Added
 
@@ -420,11 +430,6 @@ All notable changes to this project will be documented in this file.
 - Dump file names include seconds (`<db>_dump_YYYYMMDD_HHMMSS.backup`)
 - Dump names starting with a dot or containing path separators or control characters are rejected (400)
 - Transport data import (`jkr import`): a customer whose transports are all already in the database (same kohde, waste type, start and end date) is no longer written to the error report `kohdentumattomat_kuljetukset.csv` as unallocated. The number of skipped duplicate transports is recorded in the import log instead (`Tietokannassa jo olleita kuljetuksia ohitettu duplikaatteina: N`)
-- The year import scripts (`2022.sh`–`2025.sh`, `2024_start.sh`) mask the database password as `password=***` in the `Suoritetaan:` line of their log files in `scripts/logs`. The command itself still gets the password
-
-### Removed
-
-- The `POST /ogr2ogr/import` endpoint. It put the database password in the task command, which `GET /tasks` and `GET /tasks/{id}` returned to any signed-in user. Nothing used the endpoint: the DVV import runs `import_and_create_kohteet.sh`, which passes the password in `PGPASSWORD`
 
 ### Documentation
 
