@@ -431,6 +431,12 @@ All notable changes to this project will be documented in this file.
 - Dump names starting with a dot or containing path separators or control characters are rejected (400)
 - Transport data import (`jkr import`): a customer whose transports are all already in the database (same kohde, waste type, start and end date) is no longer written to the error report `kohdentumattomat_kuljetukset.csv` as unallocated. The number of skipped duplicate transports is recorded in the import log instead (`Tietokannassa jo olleita kuljetuksia ohitettu duplikaatteina: N`)
 
+### Fixed
+
+- Deploys no longer fail when a revision suffix was set by hand, e.g. in the Azure portal to pick up rotated secrets. The suffix stayed in the Container App template, so every later deploy tried to create a revision under a name that already existed, and the update failed without a new revision (`Container Appin … päivitys epäonnistui (Failed)`). `deploy/deploy-backend.sh` now gives every revision, also in a restore, its own suffix from the image tag and the time, and waits for that revision
+- A deploy with the tag that is already running creates a new revision, so the backend restarts with the current Key Vault secrets
+
 ### Documentation
 
+- README: picking up rotated secrets with a deploy of the running tag
 - `docs/azure-arkkitehtuuri.md`: section 5.1.1 on the pg_dump backups in blob storage: resources per environment, access, environment variables, retention and auditing

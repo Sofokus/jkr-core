@@ -23,6 +23,10 @@
 #              older image would put back its old views and functions. The
 #              pipeline sets it when a manual run is given a tag.
 #
+# Every run creates a new revision, also with the tag that is already running.
+# So SKIP_MIGRATIONS=1 with the current tag restarts the backend with the
+# current Key Vault secrets, e.g. after a password rotation.
+#
 # The script creates no resources and does not write to Key Vault; the Azure service provider manages them.
 # Output contains no addresses or identifiers, because pipeline logs are public.
 
@@ -100,8 +104,9 @@ IMAGE=$(image_ref "$IMAGE_NAME")
 # Template of the revision that serves traffic now. A failed update stays in the
 # Container App template, and Azure carries it out later on its own once the
 # cause is fixed (seen 22.10.2026 when AcrPull was restored). So on failure the
-# template is set back to this one. revisionSuffix must not be reused, and an
-# empty init container list (not null) removes an init container in a PATCH.
+# template is set back to this one. Its revisionSuffix is dropped because
+# patch_template sets a new one, and an empty init container list (not null)
+# removes an init container in a PATCH.
 APP_ID=$(azs containerapp show --name "$APP" --resource-group "$RG" --query id -o tsv)
 ready_revision=$(azs containerapp show --name "$APP" --resource-group "$RG" --query properties.latestReadyRevisionName -o tsv)
 if [ -n "$ready_revision" ]; then
@@ -130,13 +135,31 @@ prev_tag() {
 NEW_TEMPLATE=$(printf '%s' "$PREV_TEMPLATE" | jq -c --arg image "$IMAGE" '
   .containers[0].image = $image | .initContainers |= map(select(.name != "migrations"))')
 
+# Unique revision suffix from a tag: the tag in lower case with other characters
+# as dashes, then the UTC time. Azure accepts lower-case letters, digits and
+# single dashes, starting with a letter, so a tag starting with a digit (a commit
+# SHA) gets the prefix c. At most 30 characters, so the revision name stays
+# short enough also with the longest app name.
+revision_suffix() { # tag
+  local base
+  base=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | tr -s '-' | cut -c1-16)
+  base=${base#-}
+  base=${base%-}
+  case "$base" in [a-z]*) ;; *) base="c$base" ;; esac
+  printf '%s-%s' "$base" "$(date -u +%y%m%d%H%M%S)"
+}
+
 # PATCH only the template; configuration (secrets, ingress, registries) stays as is.
 # Returns at once, like --no-wait, so the script polls the state itself. Same API
 # version as Azure CLI, so the template it reads (e.g. scale settings) is accepted.
-patch_template() {
+# The revision suffix is always set: a PATCH without it keeps the app's current
+# suffix, and a suffix once given by hand (e.g. in the portal to pick up rotated
+# secrets) would then make every later update create a revision under a name
+# that already exists, which fails without a new revision (seen 23.12.2026).
+patch_template() { # template, revision suffix
   az rest --method patch --only-show-errors -o none \
     --url "https://management.azure.com$APP_ID?api-version=2025-07-01" \
-    --body "$(printf '%s' "$1" | jq -c '{properties: {template: .}}')"
+    --body "$(printf '%s' "$1" | jq -c --arg suffix "$2" '{properties: {template: (. + {revisionSuffix: $suffix})}}')"
 }
 
 fail_and_restore() {
@@ -147,7 +170,7 @@ fail_and_restore() {
     label=${previous:+$IMAGE_NAME:$previous}
     label=${label:-${PREV_IMAGE##*/}}
     info "Palautetaan $APP edelliseen määrittelyyn ($label)" >&2
-    if patch_template "$PREV_TEMPLATE" 2>/dev/null; then
+    if patch_template "$PREV_TEMPLATE" "$(revision_suffix "${previous:-palautus}")" 2>/dev/null; then
       printf '%sPALAUTETTU:%s Ajossa on edelleen edellinen versio %s. Julkaisua %s ei tehty, eikä se toteudu myöhemmin itsestään.\n' \
         "$C_YELLOW" "$C_OFF" "$label" "$IMAGE_NAME:$TAG" >&2
     else
@@ -222,15 +245,16 @@ deadline=$(( $(date +%s) + TIMEOUT_S ))
 info "Päivitetään $APP imageen $IMAGE_NAME:$TAG"
 # The script polls the state itself, so a dropped connection cannot abort a
 # deploy that Azure is already carrying out. Running the script again with the
-# same tag resumes from where it stopped.
-patch_template "$NEW_TEMPLATE" \
+# same tag deploys again under a new revision.
+NEW_REVISION="$APP--$(revision_suffix "$TAG")"
+patch_template "$NEW_TEMPLATE" "${NEW_REVISION#"$APP--"}" \
   || fail "Azure hylkäsi päivityksen (yllä), joten mitään ei muutettu ja vanha versio jatkaa toimintaansa."
 
 # The Container App update can fail without creating a revision, e.g. when the
 # identity lacks AcrPull on the registry. The latest revision is then still the
 # old, healthy one, so the update counts as done only when the app has succeeded
-# and its latest revision runs the requested image. Failed queries are retried
-# until the deadline.
+# and its latest revision is the one this run created. Failed queries are
+# retried until the deadline.
 info 'Odotetaan Container Appin päivityksen valmistumista'
 while :; do
   read -r app_state REVISION <<< "$(azs containerapp show --name "$APP" --resource-group "$RG" \
@@ -239,14 +263,9 @@ while :; do
   if [ "$app_state" = Failed ] || [ "$app_state" = Canceled ]; then
     fail_and_restore "Container Appin $APP päivitys epäonnistui ($app_state). Yleisin syy on puuttuva AcrPull-oikeus rekisteriin $REGISTRY. Tarkista: Activity log tai az containerapp logs show -n $APP -g $RG --type system"
   fi
-  revision_image=''
-  if [ "$app_state" = Succeeded ]; then
-    revision_image=$(azs containerapp revision show --name "$APP" --resource-group "$RG" --revision "$REVISION" \
-      --query "properties.template.containers[0].image" -o tsv 2>/dev/null || true)
-    [ "$revision_image" = "$IMAGE" ] && break
-  fi
+  [ "$app_state" = Succeeded ] && [ "$REVISION" = "$NEW_REVISION" ] && break
   [ "$(date +%s)" -lt "$deadline" ] \
-    || fail_and_restore "Container Appin $APP päivitys ei valmistunut $TIMEOUT_S sekunnissa (tila $app_state, uusin revisio $REVISION ${revision_image:+imagella ${revision_image##*/}})."
+    || fail_and_restore "Container Appin $APP päivitys ei valmistunut $TIMEOUT_S sekunnissa (tila $app_state, uusin revisio $REVISION, odotettiin $NEW_REVISION)."
   ok "Tila: $app_state"
   sleep 15
 done
