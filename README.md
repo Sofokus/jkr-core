@@ -518,7 +518,7 @@ None of these leaves a broken version running.
 | `Migraatiot epäonnistuivat` | The backend was not touched. See why with `deploy/migration-logs.sh <env>`, fix the migration in a new commit and deploy again. |
 | `VIRHE` + `PALAUTETTU` | The new version did not start and the previous version was restored. The error names the cause. |
 | `PALAUTUS EPÄONNISTUI` | The restore failed too. Run the rollback command shown in the output. |
-| A connection error midway | Run the same command again. It continues where it stopped. |
+| A connection error midway | Run the same command again. It deploys again under a new revision; migrations that already ran are skipped. |
 
 ### Special cases
 
@@ -531,6 +531,16 @@ SKIP_MIGRATIONS=1 deploy/deploy-backend.sh test v0.8.0
 ```
 
 The database is not rolled back: running the old version's migrations would put back its old views and functions. Fix a bad database change with a new migration.
+
+#### Pick up rotated secrets
+
+After a password rotation in Key Vault, deploy the tag that is already running, without migrations. Every deploy creates a new revision, so the backend restarts with the current secrets. In the pipeline: Actions → deploy → Run workflow, with the running tag (see [See what is running](#see-what-is-running)).
+
+```bash
+SKIP_MIGRATIONS=1 deploy/deploy-backend.sh test v0.8.2
+```
+
+Use this instead of a new revision in the Azure portal. The deploy script names every revision itself, so a name given in the portal no longer breaks later deploys.
 
 #### Deploy a commit from another branch to dev
 
