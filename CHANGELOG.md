@@ -403,7 +403,17 @@ All notable changes to this project will be documented in this file.
 
 - The legacy migration test workflow (`test.yml`); the CI test gate runs the migrations and tests in every pull request
 
-## [0.8.2] - 2026-12-03
+## [0.8.2] - 2026-12-22
+
+### Changed
+
+- The year import scripts (`2022.sh`–`2025.sh`, `2024_start.sh`) mask the database password as `password=***` in the `Suoritetaan:` line of their log files in `scripts/logs`. The command itself still gets the password
+
+### Removed
+
+- The `POST /ogr2ogr/import` endpoint. It put the database password in the task command, which `GET /tasks` and `GET /tasks/{id}` returned to any signed-in user. Nothing used the endpoint: the DVV import runs `import_and_create_kohteet.sh`, which passes the password in `PGPASSWORD`
+
+## [0.8.3] - 2026-12-23
 
 ### Added
 
@@ -421,6 +431,12 @@ All notable changes to this project will be documented in this file.
 - Dump names starting with a dot or containing path separators or control characters are rejected (400)
 - Transport data import (`jkr import`): a customer whose transports are all already in the database (same kohde, waste type, start and end date) is no longer written to the error report `kohdentumattomat_kuljetukset.csv` as unallocated. The number of skipped duplicate transports is recorded in the import log instead (`Tietokannassa jo olleita kuljetuksia ohitettu duplikaatteina: N`)
 
+### Fixed
+
+- Deploys no longer fail when a revision suffix was set by hand, e.g. in the Azure portal to pick up rotated secrets. The suffix stayed in the Container App template, so every later deploy tried to create a revision under a name that already existed, and the update failed without a new revision (`Container Appin … päivitys epäonnistui (Failed)`). `deploy/deploy-backend.sh` now gives every revision, also in a restore, its own suffix from the image tag and the time, and waits for that revision
+- A deploy with the tag that is already running creates a new revision, so the backend restarts with the current Key Vault secrets
+
 ### Documentation
 
+- README: picking up rotated secrets with a deploy of the running tag
 - `docs/azure-arkkitehtuuri.md`: section 5.1.1 on the pg_dump backups in blob storage: resources per environment, access, environment variables, retention and auditing

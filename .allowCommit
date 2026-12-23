@@ -1,6 +1,10 @@
 README.md
+CHANGELOG.md
 scripts/2024_start.sh
 scripts/2025.sh
+scripts/2023.sh
+scripts/2022.sh
+scripts/2024.sh
 scriptsrunner.bat
 docker-compose.yml
 testing.docker-compose.yml
